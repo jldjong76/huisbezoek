@@ -6,14 +6,7 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Beheer · Huisbezoeken Immanuelkerk</title>
 <style>
-  :root {
-    --rood: #b20000;
-    --rood-donker: #8f0000;
-    --goud: #ccb76c;
-    --creme: #efeee9;
-    --navy: #34426c;
-    --tekst: #2b2b2b;
-  }
+  :root { --rood: #b20000; --rood-donker: #8f0000; --goud: #ccb76c; --creme: #efeee9; --navy: #34426c; --tekst: #2b2b2b; }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: Georgia, 'Times New Roman', serif; background: var(--creme); color: var(--tekst); min-height: 100vh; padding: 24px 16px 60px; }
   .kaart { max-width: 640px; margin: 0 auto; background: #fff; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgba(52,66,108,.12); }
@@ -22,6 +15,16 @@
   header p { font-size: .85rem; opacity: .85; margin-top: 4px; }
   main { padding: 24px; }
   .uitleg { font-size: .88rem; color: #666; margin-bottom: 16px; line-height: 1.5; }
+  .status { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: #666; margin-bottom: 16px; font-family: Verdana, Arial, sans-serif; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #bbb; flex-shrink: 0; }
+  .dot.ok { background: #2e8b57; }
+  .dot.fout { background: var(--rood); }
+  .btn-koppel { background: none; border: 1.5px solid var(--navy); color: var(--navy); padding: 5px 12px; border-radius: 8px; cursor: pointer; font-family: inherit; font-size: .8rem; margin-left: auto; }
+  .btn-koppel:hover { background: var(--navy); color: #fff; }
+  .koppelbox { display: none; border: 1.5px solid var(--goud); border-radius: 10px; padding: 16px; margin-bottom: 16px; text-align: center; }
+  .koppelbox .code { font-size: 1.4rem; font-weight: bold; color: var(--rood); letter-spacing: 2px; margin: 8px 0; font-family: Verdana, Arial, sans-serif; }
+  .koppelbox a { color: var(--rood); }
+  .koppelbox .hint { font-size: .85rem; color: #666; line-height: 1.5; margin-top: 8px; }
   .bezoek { border: 1.5px solid var(--goud); border-radius: 10px; padding: 16px; margin-bottom: 14px; }
   .bezoek .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
   .bezoek .wanneer { font-family: Verdana, Arial, sans-serif; font-weight: bold; color: var(--rood); font-size: .95rem; }
@@ -44,6 +47,12 @@
     <p>Beheerpagina Jeroen · Immanuelkerk Delft</p>
   </header>
   <main>
+    <div class="status"><span class="dot" id="dot"></span><span id="status-tekst">Koppeling controleren…</span><button class="btn-koppel" id="btn-koppel">Opnieuw koppelen</button></div>
+    <div class="koppelbox" id="koppelbox">
+      <div>Voer deze code in op <b><a href="https://login.microsoft.com/device" target="_blank" rel="noopener">login.microsoft.com/device</a></b> en log in met je Microsoft-account:</div>
+      <div class="code" id="koppel-code"></div>
+      <div class="hint">De koppeling rondt zichzelf af zodra je bent ingelogd.<br>Geef toestemming voor agenda-toegang en het versturen van bevestigingsmailtjes.</div>
+    </div>
     <p class="uitleg">Hieronder staan alle geplande huisbezoeken die via de app zijn ingepland. Klik op "Annuleren" om een huisbezoek af te zeggen: de afspraak verdwijnt uit de agenda, de aanvrager krijgt automatisch bericht, en de avond wordt weer beschikbaar voor anderen.</p>
     <div id="lijst"><div class="laad">Laden…</div></div>
     <div class="fout" id="fout"></div>
@@ -57,19 +66,52 @@ const ADMIN = "adm-79ea0aaa2bad453d9f1e7c68";
 const MAANDEN = ["januari","februari","maart","april","mei","juni","juli","augustus","september","oktober","november","december"];
 const DAGNAMEN = ["zondag","maandag","dinsdag","woensdag","donderdag","vrijdag","zaterdag"];
 const esc = (s) => String(s || "").replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+const post = (payload) => fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ admin: ADMIN }, payload)) }).then(r => r.json());
 
 function label(datum, tijd) {
   const d = new Date(datum + "T12:00:00");
   return DAGNAMEN[d.getDay()] + " " + d.getDate() + " " + MAANDEN[d.getMonth()] + " " + d.getFullYear() + " · " + tijd + " uur";
 }
 
+async function koppelstatus() {
+  try {
+    const d = await post({ action: "koppelstatus" });
+    const dot = document.getElementById("dot");
+    const txt = document.getElementById("status-tekst");
+    if (d.gekoppeld) { dot.className = "dot ok"; txt.textContent = "Agenda-koppeling: actief"; }
+    else { dot.className = "dot fout"; txt.textContent = "Agenda-koppeling: verbroken — koppel opnieuw"; }
+  } catch (e) { document.getElementById("dot").className = "dot fout"; document.getElementById("status-tekst").textContent = "Koppeling onbekend (server onbereikbaar)"; }
+}
+
+let pollTimer = null;
+document.getElementById("btn-koppel").addEventListener("click", async () => {
+  const box = document.getElementById("koppelbox");
+  document.getElementById("koppel-code").textContent = "Code aanmaken…";
+  box.style.display = "block";
+  const d = await post({ action: "koppel" });
+  if (!d.ok) { document.getElementById("fout").textContent = d.error || "Kon koppelcode niet aanmaken."; return; }
+  document.getElementById("koppel-code").textContent = d.user_code;
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    const p = await post({ action: "poll" });
+    if (p.status === "ok") {
+      clearInterval(pollTimer); pollTimer = null;
+      box.style.display = "none";
+      koppelstatus();
+    } else if (p.status === "fout") {
+      clearInterval(pollTimer); pollTimer = null;
+      box.style.display = "none";
+      document.getElementById("fout").textContent = "Koppeling mislukt: " + (p.error || "onbekende fout") + ". Probeer opnieuw.";
+    }
+  }, 5000);
+});
+
 async function laad() {
   document.getElementById("fout").textContent = "";
   const box = document.getElementById("lijst");
   box.innerHTML = '<div class="laad">Laden…</div>';
   try {
-    const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "lijst", admin: ADMIN }) });
-    const d = await r.json();
+    const d = await post({ action: "lijst" });
     if (!d.ok) throw 0;
     if (!d.huisbezoeken.length) { box.innerHTML = '<div class="leeg">Er staan momenteel geen huisbezoeken gepland.</div>'; return; }
     box.innerHTML = "";
@@ -89,8 +131,7 @@ async function laad() {
       if (!confirm("Weet u het zeker?\n\nHet huisbezoek van " + naam + " wordt geannuleerd. De aanvrager ontvangt hiervan automatisch bericht en de avond komt weer vrij.")) return;
       b.disabled = true; b.textContent = "Bezig…";
       try {
-        const r = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "annuleer", admin: ADMIN, id: b.dataset.id }) });
-        const d = await r.json();
+        const d = await post({ action: "annuleer", id: b.dataset.id });
         if (!d.ok) { document.getElementById("fout").textContent = d.error || "Annuleren mislukt. Probeer opnieuw."; b.disabled = false; b.textContent = "Annuleren"; return; }
         laad();
       } catch (e) {
@@ -104,6 +145,7 @@ async function laad() {
   }
 }
 
+koppelstatus();
 laad();
 </script>
 </body>
